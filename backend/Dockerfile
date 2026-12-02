@@ -16,4 +16,5 @@ RUN useradd --create-home appuser && mkdir -p /data/uploads && chown -R appuser 
 USER appuser
 
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# docker-compose overrides the command per service; a single-container host (Railway) runs start.sh.
+CMD ["sh", "./start.sh"]

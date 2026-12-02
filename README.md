@@ -45,6 +45,7 @@ Each answer shows the tools used, its sources, latency and cost; the header show
 | MCP server exposing the agent's tools (port 8765) | `make mcp` or `docker compose --profile mcp up mcp` |
 | Re-seed ads (dates move with "today") | `make seed` |
 | Delete all data | `make reset` (`docker compose down -v`) |
+| Deploy to Railway | see [docs/DEPLOY_RAILWAY.md](docs/DEPLOY_RAILWAY.md) |
 
 ---
 
@@ -284,9 +285,10 @@ Actual figures for every turn and upload are shown in the UI, on each trace's ro
 ├── Makefile                    # up / test / eval / seed / mcp / reset
 ├── .env.example                # copy to .env; never commit keys
 ├── .github/workflows/ci.yml    # tests, UI build, eval (when the secret is set)
+├── docs/                       # QA_REPORT.md, DEPLOY_RAILWAY.md
 ├── sample_docs/                # fictional brand guide (PDF) and campaign brief (Markdown)
 ├── backend/
-│   ├── Dockerfile, requirements*.txt, pytest.ini
+│   ├── Dockerfile, start.sh (single-container start: bootstrap + worker + API), requirements*.txt
 │   ├── app/
 │   │   ├── main.py             # FastAPI app: pool, tracing, checkpointer, graph
 │   │   ├── mcp_server.py       # the same tools over MCP
@@ -302,7 +304,7 @@ Actual figures for every turn and upload are shown in the UI, on each trace's ro
 │   ├── scripts/                # bootstrap (schema + checkpoints + seed), seed_ads, make_sample_docs
 │   ├── eval/                   # questions.yaml, ground_truth.py, run_eval.py
 │   └── tests/                  # test_unit.py, test_integration.py, fakes.py, conftest.py
-└── frontend/                   # React + TypeScript (Vite), served by nginx
+└── frontend/                   # React + TypeScript (Vite), served by nginx (nginx.conf.template)
     └── src/                    # App.tsx, api.ts (SSE client), components/, types.ts, styles.css
 ```
 
