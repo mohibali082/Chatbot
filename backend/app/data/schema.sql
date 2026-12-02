@@ -87,6 +87,8 @@ CREATE TABLE IF NOT EXISTS documents (
     updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS ix_documents_user ON documents (user_id, created_at DESC);
+-- File bytes when STORAGE_BACKEND=db (hosts without a shared disk); NULL when the file is on disk.
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS content BYTEA;
 
 -- Retrieval units. Exactly one location style is used per chunk:
 -- pages (PDF), lines (text) or seconds (video).

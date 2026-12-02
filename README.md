@@ -45,7 +45,8 @@ Each answer shows the tools used, its sources, latency and cost; the header show
 | MCP server exposing the agent's tools (port 8765) | `make mcp` or `docker compose --profile mcp up mcp` |
 | Re-seed ads (dates move with "today") | `make seed` |
 | Delete all data | `make reset` (`docker compose down -v`) |
-| Deploy to Railway | see [docs/DEPLOY_RAILWAY.md](docs/DEPLOY_RAILWAY.md) |
+| Deploy to Vercel (UI + API as a function, Neon Postgres, Phoenix Cloud) | see [docs/DEPLOY_VERCEL.md](docs/DEPLOY_VERCEL.md) |
+| Deploy to Railway (same containers as Compose) | see [docs/DEPLOY_RAILWAY.md](docs/DEPLOY_RAILWAY.md) |
 
 ---
 
@@ -217,11 +218,12 @@ Without a video, 8 questions run.
 
 **Latest live result: 10/10 passed** (8 core questions plus 2 video questions; `gemini-3.8-flash`, judge `gemini-3.5-flash-lite`).
 
-The **tests** (`backend/tests`, 83 tests, no API key needed: they use a scripted fake LLM and a hashing embedder) cover:
+The **tests** (`backend/tests`, 86 tests, no API key needed: they use a scripted fake LLM and a hashing embedder) cover:
 - guardrails: 15 attack phrases blocked, 12 marketing questions that look similar but must pass, output leaks, classifier fail-open, and blocked turns that never call the model;
 - SQL metrics vs the Python reference, the "last month" boundaries (including leap years), and seed invariants;
 - user isolation, the job queue (lock, retry, crash recovery, heartbeat), and ingestion → hybrid search (including returning nothing for an off-topic query);
-- the agent follow-up after a simulated restart, recovery from a failed turn, number grounding, cost (including cached tokens), and API validation and isolation.
+- the agent follow-up after a simulated restart, recovery from a failed turn, number grounding, cost (including cached tokens), and API validation and isolation;
+- serverless mode: uploads stored in Postgres and processed by `POST /api/jobs/run` (only the caller's jobs), size limits, and the health flags the UI uses.
 
 A full manual and automated QA pass on the live system (API battery, security, resilience, observability, UI in a real browser) is written up in [`docs/QA_REPORT.md`](docs/QA_REPORT.md).
 
@@ -248,6 +250,7 @@ A full manual and automated QA pass on the live system (API battery, security, r
 - Video timestamps come from Gemini; on a generated test video they were within about 1 s of the true scene boundaries.
 - Phoenix runs **without authentication** for the local demo. Enable `PHOENIX_ENABLE_AUTH` for any shared deployment.
 - Identity is a header, not real auth.
+- **On Vercel** (serverless mode, see [docs/DEPLOY_VERCEL.md](docs/DEPLOY_VERCEL.md)): uploads are limited to 4 MB (the platform's request limit), are processed only while the app is open (the UI calls `/api/jobs/run`; there is no always-on worker), trace links need a Phoenix Cloud login, and seed dates are fixed at the bootstrap run (pin `APP_TODAY`).
 
 ## 9. With another week
 
@@ -312,11 +315,12 @@ Actual figures for every turn and upload are shown in the UI, on each trace's ro
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/api/health` | DB check; whether the LLM key is configured; model; today |
+| `GET` | `/api/health` | DB check; whether the LLM key is configured; model; today; upload limits; `inline_jobs` |
 | `GET` | `/api/users` | demo tenants |
 | `POST` | `/api/uploads` | multipart `file` (+ optional `conversation_id`) → `202` with a document |
 | `GET` | `/api/uploads/{id}` | status, progress, stage, error, trace link |
 | `GET` / `DELETE` | `/api/documents[/{id}]` | list / delete (cascades chunks and rules) |
+| `POST` | `/api/jobs/run` | process the caller's next queued upload in this request (serverless hosts; returns `processed: null` when nothing is due) |
 | `POST` / `GET` | `/api/conversations` | create / list (with cost) |
 | `GET` | `/api/conversations/{id}` | turns with citations, cost, trace links, Phoenix session link |
 | `POST` | `/api/conversations/{id}/messages` | SSE stream (default) or `?stream=false` for JSON |

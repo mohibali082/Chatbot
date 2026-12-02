@@ -1,6 +1,7 @@
-import type { ConversationDetail, ConversationSummary, DocumentItem, Turn, User } from "./types";
+import type { ConversationDetail, ConversationSummary, DocumentItem, Health, Turn, User } from "./types";
 
-const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
+// Empty: same origin (nginx proxies /api). Set VITE_API_BASE when the API is on another domain (Vercel).
+const BASE = ((import.meta.env.VITE_API_BASE as string | undefined) ?? "").replace(/\/+$/, "");
 
 let currentUser = "demo";
 export const setApiUser = (id: string) => {
@@ -25,7 +26,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  health: () => request<{ llm_configured: boolean; chat_model: string; today: string; phoenix_url: string | null }>("/api/health"),
+  health: () => request<Health>("/api/health"),
   users: () => request<User[]>("/api/users"),
   documents: () => request<DocumentItem[]>("/api/documents"),
   deleteDocument: (id: string) => request<void>(`/api/documents/${id}`, { method: "DELETE" }),
@@ -35,6 +36,8 @@ export const api = {
     if (conversationId) form.append("conversation_id", conversationId);
     return request<DocumentItem>("/api/uploads", { method: "POST", body: form });
   },
+  /** Process the next queued upload on the server (serverless hosts without a worker). */
+  runJob: () => request<{ processed: string | null }>("/api/jobs/run", { method: "POST" }),
   conversations: () => request<ConversationSummary[]>("/api/conversations"),
   conversation: (id: string) => request<ConversationDetail>(`/api/conversations/${id}`),
   createConversation: () =>

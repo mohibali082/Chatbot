@@ -51,6 +51,16 @@ def setup_tracing(service: str) -> None:
         log.exception("Could not set up tracing; continuing without it")
 
 
+def flush_tracing(timeout_ms: int = 5000) -> None:
+    """Export buffered spans now. Called at the end of each chat turn and job, because a serverless
+    instance can be frozen right after the response, before the batch exporter's next tick."""
+    if _provider is not None:
+        try:
+            _provider.force_flush(timeout_ms)
+        except Exception:
+            log.exception("Error while flushing traces")
+
+
 def shutdown_tracing() -> None:
     if _provider is not None:
         try:

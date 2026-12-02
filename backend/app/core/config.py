@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import date
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -15,6 +16,10 @@ class Settings(BaseSettings):
 
     # --- Storage -----------------------------------------------------------
     database_url: str = "postgresql://copilot:copilot@db:5432/copilot"
+    db_pool_max: int = 10
+    # "disk": uploads go to UPLOAD_DIR (a volume shared by the API and the worker).
+    # "db": uploads are stored in Postgres (documents.content), for hosts without a shared disk (Vercel).
+    storage_backend: Literal["disk", "db"] = "disk"
     upload_dir: str = "/data/uploads"
     max_upload_mb: int = 20
     max_video_mb: int = 200
@@ -68,6 +73,9 @@ class Settings(BaseSettings):
     worker_concurrency: int = 2
     job_max_attempts: int = 3
     job_lock_timeout_s: int = 900
+    # Serverless hosts have no always-on worker: the UI then calls POST /api/jobs/run while uploads
+    # are queued, and the API processes them inside that request (same queue, retries and backoff).
+    inline_jobs: bool = False
 
     # --- Observability (Arize Phoenix via OpenTelemetry) -------------------
     tracing_enabled: bool = True

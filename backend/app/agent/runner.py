@@ -30,6 +30,7 @@ from app.core.errors import describe_llm_error
 from app.data import conversations_repo
 from app.observability.cost import UsageTracker
 from app.observability.tracing import (
+    flush_tracing,
     mark_error,
     mark_ok,
     set_output,
@@ -172,6 +173,7 @@ async def run_turn(graph: Any, *, user_id: str, conversation_id: str, message: s
         usage=tracker.calls, latency_ms=latency_ms,
     )
     turn["trace_url"] = trace_url(trace_id)
+    await asyncio.to_thread(flush_tracing)  # the turn's spans are closed; send them before the response ends
     if error:
         yield {"event": "error", "data": {"message": error, "turn": turn}}
     else:

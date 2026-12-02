@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, sendMessage, setApiUser } from "./api";
 import { ChatView } from "./components/ChatView";
 import { ConversationList } from "./components/ConversationList";
 import { DocumentsPanel } from "./components/DocumentsPanel";
-import type { ConversationDetail, ConversationSummary, DocumentItem, PendingTurn, User } from "./types";
+import type { ConversationDetail, ConversationSummary, DocumentItem, Health, PendingTurn, User } from "./types";
 
 const readStored = (key: string, fallback: string) => {
   try {
@@ -23,7 +23,7 @@ const store = (key: string, value: string) => {
 export default function App() {
   const [users, setUsers] = useState<User[]>([]);
   const [userId, setUserId] = useState(() => readStored("cc.user", "demo"));
-  const [health, setHealth] = useState<{ llm_configured: boolean; chat_model: string; today: string; phoenix_url: string | null } | null>(null);
+  const [health, setHealth] = useState<Health | null>(null);
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -66,13 +66,37 @@ export default function App() {
     loadConversations();
   }, [userId, loadDocuments, loadConversations]);
 
+  // Serverless hosts have no background worker: while uploads are pending, ask the API to process
+  // them, one request at a time (each request processes one upload, then returns).
+  const jobRunning = useRef(false);
+  const inlineJobs = Boolean(health?.inline_jobs);
+  const runJobs = useCallback(async () => {
+    if (jobRunning.current) return;
+    jobRunning.current = true;
+    try {
+      for (;;) {
+        const { processed } = await api.runJob();
+        await loadDocuments();
+        if (!processed) break;
+      }
+    } catch {
+      /* tried again on the next poll */
+    } finally {
+      jobRunning.current = false;
+    }
+  }, [loadDocuments]);
+
   // Poll while any upload is still being processed.
   const processing = documents.some((d) => d.status === "queued" || d.status === "processing");
   useEffect(() => {
     if (!processing) return;
-    const timer = setInterval(loadDocuments, 2000);
+    if (inlineJobs) runJobs();
+    const timer = setInterval(() => {
+      loadDocuments();
+      if (inlineJobs) runJobs();
+    }, 2000);
     return () => clearInterval(timer);
-  }, [processing, loadDocuments]);
+  }, [processing, inlineJobs, loadDocuments, runJobs]);
 
   async function selectConversation(id: string) {
     setActiveId(id);
@@ -163,6 +187,8 @@ export default function App() {
             ensureConversation={async () => activeId ?? (await newConversation())}
             onChanged={loadDocuments}
             devDetails={devDetails}
+            maxUploadMb={health?.max_upload_mb}
+            maxVideoMb={health?.max_video_mb}
           />
         </aside>
         <ChatView conversation={conversation} pending={pending} error={error} onSend={send} devDetails={devDetails} />

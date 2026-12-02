@@ -47,15 +47,17 @@ async def create_document_with_job(
     storage_path: str,
     size_bytes: int,
     max_attempts: int,
+    content: bytes | None = None,
 ) -> dict[str, Any]:
+    """``content`` holds the file bytes when STORAGE_BACKEND=db; otherwise the file is at ``storage_path``."""
     async with get_pool().connection() as conn:
         async with conn.transaction():
             cur = await conn.execute(
                 f"""INSERT INTO documents (id, user_id, conversation_id, filename, mime_type, kind,
-                                           storage_path, size_bytes, status, stage)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'queued', 'waiting for a worker')
+                                           storage_path, size_bytes, content, status, stage)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'queued', 'waiting for a worker')
                     RETURNING {DOC_PUBLIC_COLUMNS}""",
-                (doc_id, user_id, conversation_id, filename, mime_type, kind, storage_path, size_bytes),
+                (doc_id, user_id, conversation_id, filename, mime_type, kind, storage_path, size_bytes, content),
             )
             doc = await cur.fetchone()
             await conn.execute(
@@ -241,8 +243,8 @@ async def get_video_analysis(user_id: str, document_id: str | None) -> dict[str,
 # --- Job queue ---------------------------------------------------------------
 
 
-async def claim_job(lock_timeout_s: int) -> dict[str, Any] | None:
-    """Atomically claim the next runnable job.
+async def claim_job(lock_timeout_s: int, user_id: str | None = None) -> dict[str, Any] | None:
+    """Atomically claim the next runnable job (only ``user_id``'s documents when given).
 
     Also reclaims jobs stuck in 'running' longer than the lock timeout (a worker
     crashed mid-job), so uploads survive restarts.
@@ -253,15 +255,17 @@ async def claim_job(lock_timeout_s: int) -> dict[str, Any] | None:
             UPDATE jobs SET status = 'running', locked_at = now(), attempts = attempts + 1, updated_at = now()
             WHERE id = (
                 SELECT id FROM jobs
-                WHERE (status = 'queued' AND run_after <= now())
-                   OR (status = 'running' AND locked_at < now() - make_interval(secs => %s))
+                WHERE ((status = 'queued' AND run_after <= now())
+                       OR (status = 'running' AND locked_at < now() - make_interval(secs => %s)))
+                  AND (%s::text IS NULL
+                       OR document_id IN (SELECT id FROM documents WHERE user_id = %s))
                 ORDER BY run_after, id
                 FOR UPDATE SKIP LOCKED
                 LIMIT 1
             )
             RETURNING id, document_id, kind, attempts, max_attempts
             """,
-            (lock_timeout_s,),
+            (lock_timeout_s, user_id, user_id),
         )
         row = await cur.fetchone()
     return dict(row) if row else None

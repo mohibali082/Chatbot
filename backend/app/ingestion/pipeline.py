@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from openinference.instrumentation import using_session, using_user
@@ -44,6 +47,22 @@ def _parse(path: str, kind: str) -> ParsedDocument:
     raise IngestionError(f"Unsupported document kind: {kind}")
 
 
+@contextmanager
+def _local_file(doc: dict) -> Iterator[str]:
+    """Path to the upload on local disk. With STORAGE_BACKEND=db the bytes live in Postgres:
+    write them to a temporary file (the PDF parser and the Gemini file upload need a path)."""
+    content = doc.get("content")
+    if content is None:
+        yield doc["storage_path"]
+        return
+    with tempfile.NamedTemporaryFile(suffix=Path(doc["filename"]).suffix.lower(), delete=False) as tmp:
+        tmp.write(content)
+    try:
+        yield tmp.name
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
 def _to_records(chunks: list[Chunk], vectors: list[list[float]]) -> list[ChunkRecord]:
     return [
         ChunkRecord(ord=c.ord, text=c.text, section=c.section, embedding=v, page_start=c.page_start,
@@ -63,7 +82,8 @@ async def ingest_document(doc_id: str) -> None:
 
     trace_id: str | None = None
     try:
-        trace_id = await _run(doc, doc_id, session_id, tracker)
+        with _local_file(doc) as path:
+            trace_id = await _run({**doc, "storage_path": path}, doc_id, session_id, tracker)
     finally:
         # Record spend even when ingestion fails half-way: those calls still cost money.
         await conversations_repo.record_usage(

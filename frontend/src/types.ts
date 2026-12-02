@@ -71,3 +71,14 @@ export interface PendingTurn {
   steps: { name: string; detail: string }[];
   traceUrl: string | null;
 }
+
+export interface Health {
+  llm_configured: boolean;
+  chat_model: string;
+  today: string;
+  phoenix_url: string | null;
+  max_upload_mb?: number;
+  max_video_mb?: number;
+  /** No background worker on the server (serverless): the UI drives processing via /api/jobs/run. */
+  inline_jobs?: boolean;
+}

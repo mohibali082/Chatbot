@@ -26,9 +26,9 @@ log = logging.getLogger("api")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     setup_tracing("api")
-    pool = await open_pool()
-    # Schema and checkpoint tables are created by scripts/bootstrap.py before the API starts.
     settings = get_settings()
+    pool = await open_pool(max_size=settings.db_pool_max)
+    # Schema and checkpoint tables are created by scripts/bootstrap.py before the API starts.
     classifier = make_llm_classifier(settings.judge_model) if settings.guardrail_llm_check else None
     app.state.graph = build_graph(AsyncPostgresSaver(conn=pool), input_classifier=classifier)
     if not get_settings().google_api_key:
@@ -72,6 +72,10 @@ async def health():
         "chat_model": settings.chat_model,
         "today": settings.today().isoformat(),
         "phoenix_url": settings.phoenix_public_url if settings.tracing_enabled else None,
+        # Lets the UI check sizes before uploading, and drive processing when there is no worker.
+        "max_upload_mb": settings.max_upload_mb,
+        "max_video_mb": settings.max_video_mb,
+        "inline_jobs": settings.inline_jobs,
     }
 
 

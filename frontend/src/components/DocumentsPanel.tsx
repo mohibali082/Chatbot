@@ -10,17 +10,29 @@ interface Props {
   ensureConversation: () => Promise<string>;
   devDetails: boolean;
   onChanged: () => void;
+  /** Server limits (from /api/health); checked before uploading for a clear message. */
+  maxUploadMb?: number;
+  maxVideoMb?: number;
 }
 
 const ACCEPT = ".pdf,.txt,.md,.markdown,.mp4,.mov,.m4v,.webm";
+const VIDEO = /\.(mp4|mov|m4v|webm)$/i;
 
-export function DocumentsPanel({ documents, ensureConversation, onChanged, devDetails }: Props) {
+export function DocumentsPanel({ documents, ensureConversation, onChanged, devDetails, maxUploadMb, maxVideoMb }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function upload(files: FileList | null) {
     if (!files?.length) return;
+    for (const file of Array.from(files)) {
+      const limitMb = VIDEO.test(file.name) ? maxVideoMb : maxUploadMb;
+      if (limitMb && file.size > limitMb * 1024 * 1024) {
+        setError(`${file.name} is ${bytes(file.size)}. The maximum on this server is ${limitMb} MB.`);
+        if (input.current) input.current.value = "";
+        return;
+      }
+    }
     setUploading(true);
     setError(null);
     try {

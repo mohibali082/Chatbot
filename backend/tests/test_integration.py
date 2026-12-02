@@ -362,3 +362,50 @@ async def test_api_chat_round_trip(api):
     assert len(detail["turns"]) == 1
     other = await api.get(f"/api/conversations/{conv['id']}", headers={"X-User-Id": "northwind"})
     assert other.status_code == 404
+
+
+# --- serverless mode (STORAGE_BACKEND=db, uploads processed by POST /api/jobs/run) ------------
+
+
+async def test_db_storage_upload_is_processed_by_jobs_run(api, db, tmp_path, fake_embedder, monkeypatch):
+    import app.ingestion.pipeline as pipeline
+
+    await _drain_jobs(db)
+    monkeypatch.setattr(get_settings(), "storage_backend", "db")
+    monkeypatch.setattr(pipeline, "enrich_document", _fake_enrich)
+
+    ok = await api.post("/api/uploads", files={"file": ("brief.md", BRIEF.encode())})
+    assert ok.status_code == 202
+    doc_id = ok.json()["id"]
+    assert not any(tmp_path.rglob("*.md")), "db mode must not write to the upload directory"
+    row = await docs_repo.get_document_internal(doc_id)
+    assert bytes(row["content"]) == BRIEF.encode() and row["storage_path"].startswith("db://")
+    assert "content" not in ok.json(), "file bytes must not leak into API responses"
+
+    # Another user's call must not process (or even see) this upload.
+    assert (await api.post("/api/jobs/run", headers={"X-User-Id": "northwind"})).json() == {"processed": None}
+
+    run = (await api.post("/api/jobs/run")).json()
+    assert run["processed"] == doc_id and run["document"]["status"] == "ready"
+    assert (await api.post("/api/jobs/run")).json() == {"processed": None}  # nothing left to do
+
+    hits = await search_chunks("demo", "newsletter offer code", document_id=doc_id)
+    assert hits and hits[0]["cite"] == "[brief.md, line 5, §Offer]"
+    assert not list(Path(__import__("tempfile").gettempdir()).glob(f"*{doc_id}*")), "temp file cleaned up"
+    assert (await api.delete(f"/api/documents/{doc_id}")).status_code == 204
+
+
+async def test_db_storage_rejects_files_over_the_limit(api, monkeypatch):
+    monkeypatch.setattr(get_settings(), "storage_backend", "db")
+    monkeypatch.setattr(get_settings(), "max_upload_mb", 1)
+    big = ("# Notes\n" + "x" * 100 + "\n") * 11_000  # ~1.2 MB
+    resp = await api.post("/api/uploads", files={"file": ("big.md", big.encode())})
+    assert resp.status_code == 413 and "1 MB" in resp.json()["detail"]
+    empty = await api.post("/api/uploads", files={"file": ("empty.md", b"")})
+    assert empty.status_code in (400, 415)
+
+
+async def test_health_reports_limits_and_inline_jobs(api, monkeypatch):
+    monkeypatch.setattr(get_settings(), "inline_jobs", True)
+    body = (await api.get("/api/health")).json()
+    assert body["inline_jobs"] is True and body["max_upload_mb"] == get_settings().max_upload_mb
