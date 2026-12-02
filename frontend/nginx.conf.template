@@ -9,7 +9,7 @@ server {
 
     # With a variable in proxy_pass, nginx re-resolves the API host (every 10 s) instead of caching
     # its IP at startup, so restarting or recreating the API container cannot cause 502s.
-    resolver ${NGINX_RESOLVER} valid=10s;
+    resolver ${NGINX_RESOLVER} valid=10s ipv6=off;
     set $api_upstream ${API_UPSTREAM};
 
     location /api/ {
