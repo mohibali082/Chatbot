@@ -1,0 +1,118 @@
+# Creative Copilot: `docker compose up --build` starts everything.
+#
+#   web      http://localhost:3000   React UI (nginx, proxies /api to the API)
+#   api      http://localhost:8000   FastAPI + LangGraph agent   (docs at /docs)
+#   phoenix  http://localhost:6006   Arize Phoenix: traces, sessions, tokens, cost
+#   worker                           background ingestion (Postgres job queue)
+#   db                               Postgres 16 + pgvector
+#   migrate                          one-shot: schema, checkpoint tables, seed data
+#   mcp      http://localhost:8765   optional MCP server: `docker compose --profile mcp up`
+
+x-backend: &backend
+  build: ./backend
+  env_file:
+    - path: .env
+      required: false
+  environment: &backend-env
+    DATABASE_URL: postgresql://copilot:copilot@db:5432/copilot
+    UPLOAD_DIR: /data/uploads
+    PHOENIX_COLLECTOR_ENDPOINT: http://phoenix:6006/v1/traces
+    PHOENIX_PUBLIC_URL: ${PHOENIX_PUBLIC_URL:-http://localhost:${PHOENIX_PORT:-6006}}
+  volumes:
+    - uploads:/data/uploads
+    - ./sample_docs:/sample_docs:ro
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.7-pg16
+    environment:
+      POSTGRES_USER: copilot
+      POSTGRES_PASSWORD: copilot
+      POSTGRES_DB: copilot
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U copilot -d copilot"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  phoenix:
+    image: arizephoenix/phoenix:version-22.0.1
+    environment:
+      PHOENIX_WORKING_DIR: /mnt/data
+      # Local demo: no login, so reviewers can open trace links directly. Enable auth for any shared deployment.
+      PHOENIX_ENABLE_AUTH: "false"
+      PHOENIX_TELEMETRY_ENABLED: "false"
+    volumes:
+      - phoenix_data:/mnt/data
+    ports:
+      - "${PHOENIX_PORT:-6006}:6006"
+    # api/worker wait for this, so no spans are dropped while Phoenix runs its migrations.
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:6006/healthz')"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  migrate:
+    <<: *backend
+    command: ["python", "-m", "scripts.bootstrap"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *backend
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      phoenix:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "worker.main"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      phoenix:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    ports:
+      - "${WEB_PORT:-3000}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  mcp:
+    <<: *backend
+    profiles: ["mcp"]
+    command: ["python", "-m", "app.mcp_server"]
+    environment:
+      <<: *backend-env
+      MCP_USER_ID: demo
+    ports:
+      - "8765:8765"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:
+  uploads:
+  phoenix_data:

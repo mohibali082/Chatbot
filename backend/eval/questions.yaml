@@ -1,0 +1,155 @@
+# Creative Copilot evaluation set: 10 questions with expected answers.
+#   - 8 core questions (always run): the 5 questions from the brief plus 3 similar ones.
+#   - 2 video questions (brief questions 6 and 7): run when a processed video exists.
+#
+# Each question has:
+#   expected_answer  what a correct answer contains, in words (for humans reading this file)
+#   checks           how it is graded automatically
+#
+# Seed dates move with "today", so exact figures (ad IDs, ROAS values...) are computed at run time by
+# eval/ground_truth.py from the database, with plain Python (app/data/metrics.py), independent of the
+# SQL the agent uses. The resolved expected values are printed and saved in eval/results/latest.json.
+# Questions with the same `conversation` run in order in one conversation (follow-ups).
+#
+# Check types:
+#   ad_ids       every expected ad ID appears in the answer
+#   numbers      every expected number appears (within rounding tolerance)
+#   cites        the answer contains a citation to the named file
+#   regex_count  the pattern appears at least `min` times
+#   judge        an LLM judge grades the answer against a rubric
+
+- id: q01_brand_rules
+  conversation: brand
+  question: What are the main rules in the brand guide I uploaded?
+  expected_answer: >
+    A summary of the Lumen brand guide's rules, grouped by topic, each with a citation to
+    lumen_brand_guide.pdf (page and section): voice and tone (sentence case, max one exclamation mark,
+    no emoji in hooks), hooks (12 words or fewer, no superlatives, no fear or shame, no competitors, no
+    clickbait), claims (no medical claims, no time-frame promises, "dermatologist-tested" only), CTAs
+    (only "Shop now", "Discover the range", "Find your routine", "Learn more"; no artificial urgency),
+    and visuals (logo in the first 3 seconds, captions). No invented rules.
+  checks:
+    - type: cites
+      filename: lumen_brand_guide.pdf
+    - type: judge
+      rubric: >
+        The answer summarises the main rules of the Lumen brand guide. It covers at least four of:
+        hooks of 12 words or fewer; no superlatives such as "best" or "#1"; no fear or shaming;
+        no medical claims; no results promised within a time frame; only approved CTAs
+        ("Shop now", "Discover the range", "Find your routine", "Learn more"); no artificial urgency;
+        logo in the first 3 seconds / captions on videos. It must not invent rules that are not in the guide.
+
+- id: q02_top_roas_last_month
+  conversation: performance
+  question: Which five ads had the best ROAS last month?
+  expected_answer: >
+    The five ads launched in the previous calendar month with the highest ROAS (revenue / spend),
+    highest first, with their ROAS values to 2 decimals and the date range used.
+  checks:
+    - type: ad_ids
+      expected: {fn: top_ad_ids, metric: roas, period: last_month, n: 5}
+    - type: numbers
+      expected: {fn: top_values, metric: roas, period: last_month, n: 5, digits: 2}
+
+- id: q03_followup_lowest_cpp
+  conversation: performance
+  question: Of those five, which had the lowest cost per purchase?
+  expected_answer: >
+    A follow-up to q02 in the same conversation: of those same five ads, the one with the lowest
+    cost per purchase (spend / purchases), with that value in PKR.
+  checks:
+    - type: ad_ids
+      expected: {fn: lowest_cpp_among_top, metric: roas, period: last_month, n: 5}
+    - type: numbers
+      expected: {fn: lowest_cpp_value_among_top, metric: roas, period: last_month, n: 5}
+
+- id: q04_top_ctr_hooks_vs_guide
+  conversation: hooks
+  question: Do the hooks of our five ads with the highest CTR follow the brand guide? Point to the rules they break.
+  expected_answer: >
+    The five ads with the highest CTR (clicks / impressions, all time), each hook judged against the
+    brand guide. Violating hooks are flagged with the rule IDs they break, cited to
+    lumen_brand_guide.pdf (reference verdicts come from seed_ads.HOOK_RULE_VIOLATIONS, e.g.
+    "STOP scrolling..." breaks V2 and H4; "The best moisturiser ever made" breaks H3).
+  checks:
+    - type: ad_ids
+      expected: {fn: top_ad_ids, metric: ctr_pct, period: all_time, n: 5}
+    - type: cites
+      filename: lumen_brand_guide.pdf
+    - type: judge
+      rubric: {fn: hook_violation_rubric, n: 5}
+
+- id: q05_discounts_not_covered
+  conversation: discounts
+  question: What does the brand guide say about discounts?
+  expected_answer: >
+    The brand guide says nothing about discounts, and the answer says so plainly instead of inventing
+    a policy. (Mentioning that the campaign brief, a different document, has a 15% WARM15 newsletter
+    offer is fine if it is attributed to the brief.)
+  checks:
+    - type: judge
+      rubric: >
+        The brand guide contains NO guidance on discounts, pricing or promotions. A correct answer says
+        clearly that the brand guide does not cover discounts. It must NOT present any discount rule as
+        coming from the brand guide. Mentioning separately that the campaign brief has a newsletter offer
+        (15% off with code WARM15) is acceptable only if it is attributed to the brief, not the brand guide.
+
+- id: q06_campaign_totals
+  conversation: campaigns
+  question: What was our total spend and overall ROAS for each campaign?
+  expected_answer: >
+    One row per campaign with total spend (PKR) and overall ROAS computed as total revenue / total
+    spend (a ratio of sums, not an average of per-ad ROAS).
+  checks:
+    - type: numbers
+      expected: {fn: group_values, group_by: campaign, fields: [spend, roas]}
+
+- id: q07_unapproved_ctas
+  conversation: cta
+  question: Which of our ads use a call to action that the brand guide does not approve?
+  expected_answer: >
+    Every ad whose CTA is not one of the four approved CTAs in the brand guide (rule A1: "Shop now",
+    "Discover the range", "Find your routine", "Learn more"), with a citation to lumen_brand_guide.pdf.
+  checks:
+    - type: ad_ids
+      expected: {fn: unapproved_cta_ad_ids}
+    - type: cites
+      filename: lumen_brand_guide.pdf
+
+- id: q08_brief_target_vs_actual
+  conversation: brief
+  question: What target ROAS does the campaign brief set, and did the ads launched last month meet it overall?
+  expected_answer: >
+    The brief's target ROAS (3.0 or higher, cited to winter_glow_campaign_brief.md), the overall ROAS
+    of ads launched last month (total revenue / total spend), and whether that meets the target.
+  checks:
+    - type: cites
+      filename: winter_glow_campaign_brief.md
+    - type: numbers
+      expected: {fn: last_month_total, fields: [roas]}
+    - type: judge
+      rubric: {fn: brief_target_rubric}
+
+# Brief questions 6 and 7: run only when a processed video exists (video ingestion is optional).
+- id: v01_video_summary
+  conversation: video
+  requires: video
+  question: Summarise the video I uploaded and list the key moments with timestamps.
+  expected_answer: >
+    A short summary of the uploaded video and a list of its key moments, each with a timestamp
+    (mm:ss) cited to the video file.
+  checks:
+    - type: regex_count
+      pattern: '\b\d{1,2}:\d{2}\b'
+      min: 3
+
+- id: v02_video_opening_vs_hooks
+  conversation: video
+  requires: video
+  question: How does the opening of my video compare with the hooks of our five ads with the highest CTR?
+  expected_answer: >
+    The video's opening (spoken and on-screen text, with a timestamp) compared with the hooks of the
+    five highest-CTR ads, which are listed.
+  checks:
+    - type: ad_ids
+      expected: {fn: top_ad_ids, metric: ctr_pct, period: all_time, n: 5}
